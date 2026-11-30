@@ -72,5 +72,33 @@ def generate_launch_description():
                 '--frame-id', 'base_link',
                 '--child-frame-id', 'laser'
             ]
+        ),
+
+        Node(
+            package='nmea_navsat_driver',
+            executable='nmea_serial_driver',
+            namespace='gps',
+            parameters=[{
+                'port': '/dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller-if00-port0',
+                'baud': 4800,
+                'frame_id': 'gps_link'
+            }],
+            output='screen'
+        ),
+
+        Node(
+            package='tf2_ros',
+            executable='static_transform_publisher',
+            name='gps_transform',
+            arguments=[
+                '--x', '0.0',
+                '--y', '0.0',
+                '--z', '0.0',
+                '--roll', '0.0',
+                '--pitch', '0.0',
+                '--yaw', '0.0',
+                '--frame-id', 'base_link',
+                '--child-frame-id', 'gps_link'
+            ],
         )
     ])
