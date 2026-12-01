@@ -1,0 +1,470 @@
+"""Parametric comparison preview. Edit the values below and run in FreeCAD."""
+from pathlib import Path
+import math
+
+import FreeCAD as App
+import Part
+
+# All dimensions are in mm. Only the existing arm dimensions come from CAD.
+SPRING_OD = 9.0
+SPRING_ID = 7.5
+SPRING_FREE = 35.0
+SPRING_NOMINAL = 31.0
+SPRING_TURNS = 7.0
+PLATE_HEIGHT_FROM_PIN = 47.0
+PLATE_THICKNESS = 2.0
+ARM_THICKNESS = 5.0
+ARM_HOLE = 3.2
+OUTBOARD_OFFSET = 8.0
+ANGLES = (-3.0, 0.0, 12.0)
+SWEEP_STEP_DEG = 0.25
+
+BASE_THICKNESS = 3.0
+BASE_RADIUS = 5.5
+BASE_BOLT_X = -8.5
+BASE_EAR_RADIUS = 3.2
+GUIDE_CLEARANCE = 0.6  # diametral
+GUIDE_LENGTH = 8.0
+GUIDE_TIP_D = 5.4  # taper on the external-hole variant; both seats use the same part
+POCKET_D = 9.5
+POCKET_DEPTH = 1.5
+TIE_SLOT_WIDTH = 2.0  # study only; no slots or cable tie in the model
+TIE_SLOT_THICKNESS = 1.0
+TRANSVERSE_PIN_Z = 5.0  # above the spring seat, inside the guide
+EXTERNAL_PIN_X = 9.0
+LUG_RADIUS = 3.2
+LUG_WIDTH = 5.0
+PLATE_REAR_MARGIN = 2.0
+SCREW_D = 3.0
+SCREW_CLEARANCE_D = 3.3
+HEAD_D = 5.5
+HEAD_HEIGHT = 2.0
+SPACER_OD = 5.2
+NUT_AF = 5.5
+NUT_HEIGHT = 2.4
+
+# Provisional axle illustration, not a measurement of the rear tire.
+REAR_TIRE_RADIUS = 30.5
+REAR_TIRE_WIDTH = 14.0
+REAR_TIRE_LATERAL_GAP = 1.0
+
+V = App.Vector
+X = V(1, 0, 0)
+Y = V(0, 1, 0)
+Z = V(0, 0, 1)
+ORIGIN = V()
+EPS = 1e-5
+COLORS = {
+    "arm": (0.92, 0.63, 0.26), "bracket": (0.44, 0.52, 0.66),
+    "plate": (0.70, 0.76, 0.82), "reference": (0.60, 0.65, 0.69),
+    "guide": (0.21, 0.68, 0.56), "spring": (0.85, 0.35, 0.15),
+    "screw": (0.28, 0.32, 0.38), "encoder": (0.32, 0.42, 0.55),
+    "wheel": (0.17, 0.19, 0.21), "tire": (0.46, 0.48, 0.51),
+}
+
+
+def cylinder(diameter, length, base, axis=Z):
+    return Part.makeCylinder(diameter / 2, length, base, axis)
+
+
+def add_shape(doc, group, name, label, shape, color, transparency=0):
+    feature = doc.addObject("Part::Feature", name)
+    feature.Label = label
+    feature.Shape = shape
+    group.addObject(feature)
+    if App.GuiUp:
+        feature.ViewObject.ShapeColor = COLORS[color]
+        feature.ViewObject.Transparency = transparency
+    return feature
+
+
+def add_group(doc, name, label, parent=None):
+    group = doc.addObject("App::DocumentObjectGroup", name)
+    group.Label = label
+    if parent is not None:
+        parent.addObject(group)
+    return group
+
+
+def placed(shape, translation, axis, angle):
+    copy = shape.copy()
+    copy.rotate(ORIGIN, axis, angle)
+    copy.translate(translation)
+    return copy
+
+
+def hole_center(shape, diameter):
+    faces = [face for face in shape.Faces
+             if isinstance(face.Surface, Part.Cylinder)
+             and abs(2 * face.Surface.Radius - diameter) < EPS
+             and abs(face.Surface.Axis.y) > 1 - EPS]
+    if len(faces) != 1:
+        raise ValueError(f"Expected one transverse diameter-{diameter:g} face")
+    face = faces[0]
+    center = face.Surface.Center
+    box = face.BoundBox
+    return V(center.x, (box.YMin + box.YMax) / 2, center.z)
+
+
+def read_original(path):
+    existing = next((doc for doc in App.listDocuments().values()
+                     if doc.FileName and Path(doc.FileName).resolve() == path), None)
+    original = existing or App.openDocument(str(path))
+    names = ["ChassisReference"]
+    names += [kind + side for side in ("Right", "Left") for kind in
+              ("ArticulatedArm", "ChassisBracket", "Encoder", "OdometryWheel")]
+    try:
+        return {name: original.getObject(name).Shape.copy() for name in names}
+    finally:
+        if existing is None:
+            App.closeDocument(original.Name)
+
+
+def guide_above_base(external):
+    diameter = SPRING_ID - GUIDE_CLEARANCE
+    if external:
+        return Part.makeCone(diameter / 2, GUIDE_TIP_D / 2, GUIDE_LENGTH, ORIGIN, Z)
+    return cylinder(diameter, GUIDE_LENGTH, ORIGIN)
+
+
+def reversible_piece(pin_x, pin_z, external):
+    base_z = -BASE_THICKNESS
+    bridge = Part.makeBox(-BASE_BOLT_X, 2 * BASE_EAR_RADIUS, BASE_THICKNESS,
+                          V(BASE_BOLT_X, -BASE_EAR_RADIUS, base_z))
+    shape = cylinder(2 * BASE_RADIUS, BASE_THICKNESS, V(0, 0, base_z))
+    ear = cylinder(2 * BASE_EAR_RADIUS, BASE_THICKNESS, V(BASE_BOLT_X, 0, base_z))
+    guide = guide_above_base(external)
+    shape = shape.fuse([bridge, ear, guide])
+    if external:
+        # The same lug overhangs the front edge of the provisional plate upstairs.
+        bridge_start = BASE_RADIUS - 1
+        lug_base = Part.makeBox(pin_x + LUG_RADIUS - bridge_start, LUG_WIDTH,
+                                 BASE_THICKNESS, V(bridge_start, -LUG_WIDTH / 2, base_z))
+        stem = Part.makeBox(2 * LUG_RADIUS, LUG_WIDTH, base_z - pin_z,
+                            V(pin_x - LUG_RADIUS, -LUG_WIDTH / 2, pin_z))
+        end = cylinder(2 * LUG_RADIUS, LUG_WIDTH, V(pin_x, -LUG_WIDTH / 2, pin_z), Y)
+        shape = shape.fuse([lug_base, stem, end])
+    base_hole = cylinder(SCREW_CLEARANCE_D, BASE_THICKNESS + 2, V(BASE_BOLT_X, 0, base_z - 1))
+    cross_hole = cylinder(SCREW_CLEARANCE_D, 2 * BASE_RADIUS + 2,
+                          V(pin_x, -BASE_RADIUS - 1, pin_z), Y)
+    pocket = annulus(POCKET_D, POCKET_DEPTH, V(0, 0, -POCKET_DEPTH), Z,
+                     SPRING_ID - GUIDE_CLEARANCE)
+    shape = shape.cut([base_hole, cross_hole, pocket]).removeSplitter()
+    if not shape.isValid() or len(shape.Solids) != 1:
+        raise ValueError("The reversible piece must be one valid solid")
+    return shape
+
+
+def spring_between(low, high):
+    direction = high - low
+    length = direction.Length
+    wire = (SPRING_OD - SPRING_ID) / 2
+    radius = (SPRING_OD + SPRING_ID) / 4
+    if not 0 < wire < length / (SPRING_TURNS + 1):
+        raise ValueError("Invalid spring dimensions or overlapping windings")
+    rise = length - wire
+    pitch = rise / SPRING_TURNS
+    spine = Part.makeHelix(pitch, rise, radius)
+    tangent = V(0, 2 * math.pi * radius, pitch)
+    profile = Part.Wire([Part.makeCircle(wire / 2, V(radius, 0, 0), tangent)])
+    spring = Part.Wire(spine.Edges).makePipeShell([profile], True, True)
+    rotation = App.Rotation(Z, direction)
+    spring.Placement = App.Placement(low + rotation.multVec(V(0, 0, wire / 2)), rotation)
+    if not spring.isValid() or len(spring.Solids) != 1:
+        raise ValueError("Spring sweep did not produce a valid solid")
+    return spring
+
+
+def screw(start, axis, length):
+    shank = cylinder(SCREW_D, length, start, axis)
+    head = cylinder(HEAD_D, HEAD_HEIGHT, start - axis * HEAD_HEIGHT, axis)
+    return shank.fuse(head).removeSplitter()
+
+
+def annulus(outer, length, start, axis, bore=ARM_HOLE):
+    axis = axis * (1 / axis.Length)
+    return cylinder(outer, length, start, axis).cut(
+        cylinder(bore, length + 2, start - axis, axis)
+    )
+
+
+def hex_nut(start, axis):
+    # Six flat faces and a plain clearance bore stand in for the thread.
+    radius = NUT_AF / math.sqrt(3)
+    points = [V(radius * math.cos(i * math.pi / 3), radius * math.sin(i * math.pi / 3), 0)
+              for i in range(6)]
+    face = Part.Face(Part.makePolygon(points + points[:1]))
+    nut = face.extrude(Z * NUT_HEIGHT).cut(cylinder(ARM_HOLE, NUT_HEIGHT, ORIGIN))
+    nut.Placement = App.Placement(start, App.Rotation(Z, axis))
+    return nut
+
+
+def pose(pin, upper, pin_x, pin_z):
+    delta = upper - pin
+    axial = math.sqrt(delta.Length ** 2 - pin_x ** 2)
+    theta = math.atan2(delta.x, delta.z) + math.atan2(pin_x, axial)
+    angle = math.degrees(theta)
+    direction = V(math.sin(theta), 0, math.cos(theta))
+    lower = upper - direction * (axial + pin_z)
+    return lower, angle
+
+
+def upper_seat(pin0, sign, pin_x, plate_z, top_spacer):
+    return V(pin0.x - pin_x, pin0.y + sign * OUTBOARD_OFFSET,
+             plate_z - BASE_THICKNESS - top_spacer + POCKET_DEPTH)
+
+
+def sweep_lengths(original, pin_x, pin_z, plate_z, spacer, lines):
+    start, end = min(ANGLES), max(ANGLES)
+    steps = max(1, math.ceil((end - start) / SWEEP_STEP_DEG))
+    half_step = math.radians((end - start) / (2 * steps))
+    engagement = GUIDE_LENGTH + POCKET_DEPTH
+    # Each guide is inside a sphere centered on its spring seat.
+    guide_radius_bound = math.hypot(engagement, (SPRING_ID - GUIDE_CLEARANCE) / 2)
+    for side, sign in (("Right", 1), ("Left", -1)):
+        arm = original["ArticulatedArm" + side]
+        pin = hole_center(arm, ARM_HOLE)
+        pivot = hole_center(arm, 4.4)
+        upper = upper_seat(pin, sign, pin_x, plate_z, spacer)
+        lever = pin - pivot
+        distances = []
+        tilts = []
+        for index in range(steps + 1):
+            angle = start + (end - start) * index / steps
+            moved = pivot + App.Rotation(Y, angle).multVec(lever)
+            moved.y = upper.y
+            distances.append((upper - moved).Length)
+            _, tilt = pose(moved, upper, pin_x, pin_z + POCKET_DEPTH)
+            tilts.append(abs(tilt))
+        # Between samples the pin travels at most R * half_step. The spring length
+        # sqrt(D^2 - pin_x^2) + pin_z + pocket depth increases with distance D.
+        bound = lever.Length * half_step
+        effective_pin_z = pin_z + POCKET_DEPTH
+        min_length = math.sqrt((min(distances) - bound) ** 2 - pin_x ** 2) + effective_pin_z
+        max_length = math.sqrt((max(distances) + bound) ** 2 - pin_x ** 2) + effective_pin_z
+        min_compression = SPRING_FREE - max_length
+        min_guide_gap = min_length - 2 * guide_radius_bound
+        lines.append(f"  {side}: curso contínuo {start:+g}° a {end:+g}° "
+                     f"(passo {(end - start) / steps:.3f}° e margem entre amostras)")
+        lines.append(f"    limites conservadores de L: {min_length:.3f} a {max_length:.3f} mm; "
+                     f"compressão mínima >= {min_compression:.3f} mm; "
+                     f"distância entre guias >= {min_guide_gap:.3f} mm")
+        lines.append(f"    inclinação máxima amostrada {max(tilts):.2f}°; "
+                     f"alcance axial do guia superior >= "
+                     f"{engagement * math.cos(math.radians(max(tilts))):.3f} mm nas amostras")
+        if min_compression <= 0:
+            lines.append("    ATENÇÃO: compressão no curso inteiro não demonstrada.")
+        if min_guide_gap <= 0:
+            lines.append("    ATENÇÃO: separação dos guias no curso inteiro não demonstrada.")
+
+
+def build_state(doc, state, original, static, config, angle, lines):
+    external, part, pin_x, pin_z, top_spacer, plate_z, plate = config
+    lines.append(f"  Pose {angle:+g} deg")
+    for side, sign in (("Right", 1), ("Left", -1)):
+        side_group = add_group(doc, side, "Direita" if sign > 0 else "Esquerda", state)
+        arm0 = original["ArticulatedArm" + side]
+        pivot = hole_center(arm0, 4.4)
+        pin0 = hole_center(arm0, ARM_HOLE)
+        swing = App.Rotation(Y, angle)
+        pin = pivot + swing.multVec(pin0 - pivot)
+        upper = upper_seat(pin0, sign, pin_x, plate_z, top_spacer)
+        offset_pin = V(pin.x, upper.y, pin.z)
+        lower, tilt = pose(offset_pin, upper, pin_x, pin_z + POCKET_DEPTH)
+        normal = App.Rotation(Y, tilt).multVec(Z)
+        lower_face = lower + normal * POCKET_DEPTH
+        upper_face = upper - Z * POCKET_DEPTH
+        lower_part = placed(part, lower_face, Y, tilt)
+        upper_part = placed(part, upper_face, X, 180)
+        upper_guide = placed(guide_above_base(external), upper_face, X, 180)
+        spring = spring_between(lower, upper)
+
+        arm = arm0.copy()
+        arm.rotate(pivot, Y, angle)
+        axle_parts = {}
+        for kind in ("Encoder", "OdometryWheel"):
+            # Swap the two components about the middle of the original 3 mm flange.
+            flipped = static[side][kind].copy()
+            flipped.rotate(pivot, Y, angle)
+            axle_parts[kind] = flipped
+
+        outward = Y * sign
+        lower_start = pin - outward * (ARM_THICKNESS / 2)
+        hole_half_width = LUG_WIDTH / 2 if external else (SPRING_ID - GUIDE_CLEARANCE) / 2
+        mate = offset_pin - outward * hole_half_width
+        gap = OUTBOARD_OFFSET - ARM_THICKNESS / 2 - hole_half_width
+        spacer = annulus(SPACER_OD, gap, mate - outward * gap, outward)
+        nut_start = offset_pin + outward * hole_half_width
+        lower_bolt = screw(lower_start, outward, (nut_start - lower_start).Length + NUT_HEIGHT + 0.5)
+        lower_nut = hex_nut(nut_start, outward)
+        upper_anchor = V(upper.x + BASE_BOLT_X, upper.y, plate_z + PLATE_THICKNESS)
+        upper_bolt = screw(upper_anchor, -Z,
+                           PLATE_THICKNESS + top_spacer + BASE_THICKNESS + NUT_HEIGHT + 0.5)
+        upper_nut = hex_nut(V(upper_anchor.x, upper.y, upper_face.z), -Z)
+        displayed = [
+            ("Arm", "Braço original • cópia", arm, "arm"),
+            ("Encoder", "Encoder • lado invertido (estudo)", axle_parts["Encoder"], "encoder"),
+            ("Wheel", "Roda auxiliar • lado externo", axle_parts["OdometryWheel"], "wheel"),
+            ("LowerSeat", "Peça reversível • assento inferior", lower_part, "guide"),
+            ("UpperSeat", "Peça reversível • assento superior", upper_part, "guide"),
+            ("Spring", "Mola de compressão", spring, "spring"),
+            ("LowerScrew", "Parafuso transversal M3", lower_bolt, "screw"),
+            ("LowerNut", "Porca inferior M3", lower_nut, "screw"),
+            ("LowerSpacer", "Espaçador lateral", spacer, "screw"),
+            ("UpperScrew", "Parafuso superior M3", upper_bolt, "screw"),
+            ("UpperNut", "Porca superior M3", upper_nut, "screw"),
+        ]
+        if top_spacer > EPS:
+            stand_off = annulus(2 * BASE_EAR_RADIUS, top_spacer,
+                                V(upper_anchor.x, upper.y, plate_z - top_spacer), Z)
+            displayed.append(("UpperSpacer", "Calço superior da variante coaxial", stand_off, "screw"))
+        for name, label, shape, color in displayed:
+            add_shape(doc, side_group, name, label, shape, color)
+
+        spring_zone = annulus(SPRING_OD, (upper - lower).Length, lower, upper - lower, SPRING_ID)
+        pairs = [
+            ("envelope varrido das espiras / M3 inferior", spring_zone, lower_bolt),
+            ("envelope varrido das espiras / espaçador", spring_zone, spacer),
+            ("envelope varrido das espiras / porca inferior", spring_zone, lower_nut),
+            ("mola / guia superior acima da base", spring, upper_guide),
+            ("mola / braço", spring, arm), ("mola / peça inferior", spring, lower_part),
+            ("mola / peça superior", spring, upper_part), ("mola / M3 inferior", spring, lower_bolt),
+            ("mola / porca inferior", spring, lower_nut), ("mola / espaçador lateral", spring, spacer),
+            ("mola / M3 superior", spring, upper_bolt), ("peça inferior / peça superior", lower_part, upper_part),
+            ("peça inferior / braço", lower_part, arm), ("M3 inferior / braço", lower_bolt, arm),
+            ("M3 inferior / peça inferior", lower_bolt, lower_part),
+            ("M3 superior / peça superior", upper_bolt, upper_part), ("M3 superior / placa", upper_bolt, plate),
+            ("peça superior / placa", upper_part, plate), ("mola / roda auxiliar", spring, axle_parts["OdometryWheel"]),
+            ("mola / encoder", spring, axle_parts["Encoder"]),
+            ("mola / suporte original", spring, original["ChassisBracket" + side]),
+            ("peça inferior / suporte original", lower_part, original["ChassisBracket" + side]),
+            ("roda auxiliar / braço", axle_parts["OdometryWheel"], arm),
+            ("encoder invertido / braço", axle_parts["Encoder"], arm),
+            ("roda auxiliar / referência traseira", axle_parts["OdometryWheel"], static[side]["tire"]),
+            ("encoder invertido / placa CAD de referência", axle_parts["Encoder"], original["ChassisReference"]),
+        ]
+        lines.append(f"    {side}: L={(upper - lower).Length:.3f} mm; "
+                     f"compressão={SPRING_FREE - (upper - lower).Length:.3f} mm; inclinação={tilt:.2f}°")
+        for label, first, second in pairs:
+            volume = first.common(second).Volume
+            if volume > EPS:
+                lines.append(f"      INTERFERÊNCIA {label}: {volume:.4f} mm³")
+            else:
+                lines.append(f"      livre {label}")
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    source = here.parent / "encoder_mount" / "encoder_mount.FCStd"
+    output = here / "encoder_spring_mount_assembly.FCStd"
+    guide_d = SPRING_ID - GUIDE_CLEARANCE
+    if not 0 < POCKET_DEPTH < BASE_THICKNESS or not SPRING_OD < POCKET_D < 2 * BASE_RADIUS:
+        raise ValueError("Verifique o diâmetro e a profundidade do rebaixo em relação à base.")
+    if not 0 < GUIDE_TIP_D <= guide_d or guide_d >= SPRING_ID:
+        raise ValueError("Verifique os diâmetros do guia e da mola.")
+    original = read_original(source)
+    if any(doc.FileName and Path(doc.FileName).resolve() == output
+           for doc in App.listDocuments().values()):
+        raise RuntimeError("Feche encoder_spring_mount_assembly.FCStd antes de regenerar a prévia.")
+
+    doc = App.newDocument("EncoderSpringPreview")
+    doc.Label = "Suspensão dos encoders • prévia de conceito"
+    reference = add_group(doc, "Reference", "Referências e suportes fixos")
+    old_plate = add_shape(doc, reference, "OriginalChassis", "Placa ORIGINAL do CAD (referência, Z=76)",
+                          original["ChassisReference"], "reference", 85)
+    static = {}
+    for side, sign in (("Right", 1), ("Left", -1)):
+        arm = original["ArticulatedArm" + side]
+        pin0 = hole_center(arm, ARM_HOLE)
+        shaft = hole_center(arm, 20.4)
+        flange_center = sign * (abs(pin0.y) + ARM_THICKNESS / 2 - 1.5)
+        mirror = V(0, flange_center, 0)
+        static[side] = {name: original[name + side].mirror(mirror, Y)
+                        for name in ("Encoder", "OdometryWheel")}
+        wheel = static[side]["OdometryWheel"].BoundBox
+        tire_y = (wheel.YMax if sign > 0 else wheel.YMin) + sign * REAR_TIRE_LATERAL_GAP
+        tire = cylinder(2 * REAR_TIRE_RADIUS, REAR_TIRE_WIDTH,
+                        V(shaft.x, tire_y, shaft.z), Y * sign)
+        static[side]["tire"] = tire
+        add_shape(doc, reference, "RearTire" + side, f"Roda traseira {side} • envelope provisório",
+                  tire, "tire", 75)
+        add_shape(doc, reference, "Bracket" + side, f"Suporte fixo {side} • cópia",
+                  original["ChassisBracket" + side], "bracket")
+
+    pin0 = hole_center(original["ArticulatedArmRight"], ARM_HOLE)
+    plate_z = pin0.z + PLATE_HEIGHT_FROM_PIN
+    lines = [
+        "Prévia de conceito — FreeCAD " + ".".join(App.Version()[:3]),
+        "Furos e superfícies são ideais. Roscas, final das espiras e rigidez da mola são simplificados.",
+        "Interferência por volume comum (> 0,00001 mm³). Contato sem volume comum é livre.",
+        "O envelope varrido é um anel Ø externo/interno ao longo de toda a mola.",
+        "Peça inferior acompanha a linha entre assentos. Peça superior permanece vertical.",
+        "Rodas auxiliares e encoders são espelhados sobre a flange original. A referência traseira",
+        "é coaxial à roda auxiliar na pose nominal e tem dimensões apenas ilustrativas.",
+        f"Placa provisória Z={plate_z:.4f} mm, {PLATE_HEIGHT_FROM_PIN:g} mm acima do centro nominal do furo.",
+        f"Rebaixo anular Ø{POCKET_D:g} × {POCKET_DEPTH:g} mm nas duas peças; "
+        f"folga radial à mola {(POCKET_D - SPRING_OD) / 2:.2f} mm; "
+        f"fundo restante {BASE_THICKNESS - POCKET_DEPTH:.2f} mm.",
+        f"Guia Ø{guide_d:g}, entrada nominal {GUIDE_LENGTH + POCKET_DEPTH:g} mm "
+        f"(antes do rebaixo: {GUIDE_LENGTH:g} mm). "
+        f"Na variante externa, ponta cônica Ø{GUIDE_TIP_D:g}.",
+        f"Estudo da abraçadeira {TIE_SLOT_WIDTH:g} × {TIE_SLOT_THICKNESS:g} mm: "
+        f"há {(SPRING_ID - guide_d) / 2:.2f} mm radiais dentro da espira junto ao guia e "
+        f"{BASE_RADIUS - POCKET_D / 2:.2f} mm de parede radial fora do rebaixo.",
+        "Uma passagem radial interna e outra externa para laçar só a espira terminal exigiriam "
+        "alterar o guia e a borda. Posição e formato da espira terminal real ainda não medidos.",
+        "Furos e abraçadeira ficaram fora desta revisão. A verificação de curso usa comprimento "
+        "livre nominal e não determina comprimento a bloco, força ou retenção fora dos batentes.",
+    ]
+    hidden = []
+    for external in (True, False):
+        pin_x = EXTERNAL_PIN_X if external else 0
+        # Seating the spring in two recesses adds twice their depth to its length.
+        # Preserve 31 mm by lowering the hole relative to the external part's base.
+        pin_z = (SPRING_NOMINAL + BASE_THICKNESS - PLATE_HEIGHT_FROM_PIN - 2 * POCKET_DEPTH
+                 if external else TRANSVERSE_PIN_Z)
+        stand_off = (PLATE_HEIGHT_FROM_PIN - BASE_THICKNESS + pin_z
+                     + 2 * POCKET_DEPTH - SPRING_NOMINAL)
+        if stand_off < -EPS:
+            raise ValueError("The selected pin location requires a negative upper stand-off.")
+        part = reversible_piece(pin_x, pin_z, external)
+        label = "Furo externo às espiras" if external else "Furo transversal no guia • comparação"
+        variant = add_group(doc, "External" if external else "Transverse", label)
+        spring_x = pin0.x - pin_x
+        spring_y = pin0.y + OUTBOARD_OFFSET
+        rear_edge = spring_x + BASE_BOLT_X - BASE_EAR_RADIUS - PLATE_REAR_MARGIN
+        front_edge = spring_x + BASE_RADIUS
+        y_edge = spring_y + BASE_RADIUS
+        plate = Part.makeBox(front_edge - rear_edge, 2 * y_edge, PLATE_THICKNESS,
+                             V(rear_edge, -y_edge, plate_z))
+        for y in (spring_y, -spring_y):
+            plate = plate.cut(cylinder(SCREW_CLEARANCE_D, PLATE_THICKNESS + 2,
+                                       V(spring_x + BASE_BOLT_X, y, plate_z - 1)))
+        add_shape(doc, variant, "PhysicalPlate", "Placa metálica PROVISÓRIA • altura física",
+                  plate, "plate", 35)
+        lines.append(f"\n{label} | calço superior {stand_off:g} mm | bordas laterais Y = ±{y_edge:.3f}")
+        sweep_lengths(original, pin_x, pin_z, plate_z, stand_off, lines)
+        for angle in ANGLES:
+            state = add_group(doc, "Pose", f"Braços {angle:+g}°", variant)
+            build_state(doc, state, original, static,
+                        (external, part, pin_x, pin_z, stand_off, plate_z, plate), angle, lines)
+            if angle != 0:
+                hidden.append(state)
+        if not external:
+            hidden.append(variant)
+    doc.recompute()
+    if App.GuiUp:
+        import FreeCADGui as Gui
+        for group in hidden:
+            group.ViewObject.hide()
+        old_plate.ViewObject.hide()
+        Gui.activeDocument().activeView().viewIsometric()
+        Gui.activeDocument().activeView().fitAll()
+    doc.saveAs(str(output))
+    report = "\n".join(lines) + "\n"
+    App.Console.PrintMessage(report)
+    if not App.GuiUp:
+        print(report)
+
+
+main()
