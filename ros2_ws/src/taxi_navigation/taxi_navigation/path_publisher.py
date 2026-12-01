@@ -6,6 +6,7 @@ from nav_msgs.msg import Path
 from geometry_msgs.msg import PoseStamped
 
 from taxi_navigation.route_planner import load_map, astar
+from taxi_navigation.path_smoothing import smooth_path
 
 
 class PathPublisher(Node):
@@ -22,23 +23,26 @@ class PathPublisher(Node):
 
         nodes, graph = load_map(filename)
         route = astar(nodes, graph, start, goal)
+        points = smooth_path(
+            [nodes[name] for name in route],
+            corner_cut=2.4,
+            spacing=0.1
+        )
 
         self.path = Path()
         self.path.header.frame_id = 'odom'
 
-        for i, name in enumerate(route):
-            x, y = nodes[name]
-
+        for i, (x, y) in enumerate(points):
             pose = PoseStamped()
+
             pose.pose.position.x = float(x)
             pose.pose.position.y = float(y)
 
-            # Orientation along the road
-            previous = route[max(i - 1, 0)]
-            following = route[min(i + 1, len(route) - 1)]
+            previous = points[max(i - 1, 0)]
+            following = points[min(i + 1, len(points) - 1)]
 
-            dx = nodes[following][0] - nodes[previous][0]
-            dy = nodes[following][1] - nodes[previous][1]
+            dx = following[0] - previous[0]
+            dy = following[1] - previous[1]
 
             yaw = math.atan2(dy, dx)
 

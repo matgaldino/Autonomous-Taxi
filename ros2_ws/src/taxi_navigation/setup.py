@@ -26,6 +26,8 @@ setup(
     entry_points={
         'console_scripts': [
             'path_publisher = taxi_navigation.path_publisher:main',
+            'path_follower = taxi_navigation.path_follower:main',
+            'control_mux = taxi_navigation.control_mux:main',
         ],
     },
 )

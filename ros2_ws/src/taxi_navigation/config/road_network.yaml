@@ -3,13 +3,12 @@
 
 nodes:
   embarque_a: [0.0, 0.0]
-  cruzamento_1: [2.0, 0.0]
-  cruzamento_2: [2.0, 2.0]
-  embarque_b: [4.0, 0.0]
-  destino_c: [4.0, 2.0]
-  destino_d: [0.0, 2.0]
+  cruzamento_1: [8.0, 0.0]
+  cruzamento_2: [8.0, 8.0]
+  embarque_b: [16.0, 0.0]
+  destino_c: [16.0, 8.0]
+  destino_d: [0.0, 8.0]
 
-# Bidirectional road connections
 edges:
   - [embarque_a, cruzamento_1]
   - [cruzamento_1, cruzamento_2]
