@@ -1,0 +1,19 @@
+# Coordinates in meters, relative to a known starting point.
+# Simulated map — not suitable for real vehicle navigation.
+
+nodes:
+  embarque_a: [0.0, 0.0]
+  cruzamento_1: [8.0, 0.0]
+  cruzamento_2: [8.0, 8.0]
+  embarque_b: [16.0, 0.0]
+  destino_c: [16.0, 8.0]
+  destino_d: [0.0, 8.0]
+
+edges:
+  - [embarque_a, cruzamento_1]
+  - [cruzamento_1, cruzamento_2]
+  - [cruzamento_1, embarque_b]
+  - [cruzamento_2, destino_c]
+  - [cruzamento_2, destino_d]
+  - [embarque_b, destino_c]
+  - [destino_d, embarque_a]

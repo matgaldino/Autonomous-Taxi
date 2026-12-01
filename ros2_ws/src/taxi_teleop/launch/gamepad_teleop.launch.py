@@ -12,5 +12,5 @@ def generate_launch_description():
 
     return LaunchDescription([
         Node(package='joy', executable='joy_node', name='joy_node', output='screen', ),
-        Node(package='taxi_teleop', executable='gamepad_teleop', name='gamepad_teleop', parameters=[config], output='screen', ),
+        Node(package='taxi_teleop', executable='gamepad_teleop', name='gamepad_teleop', parameters=[config], remappings=[('/cmd_vel', '/manual/cmd_vel')], output='screen', ),
     ])
