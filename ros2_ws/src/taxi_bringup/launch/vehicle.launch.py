@@ -4,11 +4,18 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
-
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 
 def generate_launch_description():
 
     return LaunchDescription([
+
+        DeclareLaunchArgument(
+            'enable_static_path',
+            default_value='true'
+        ),
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
@@ -113,6 +120,7 @@ def generate_launch_description():
         Node(
             package='taxi_navigation',
             executable='path_publisher',
+            condition=IfCondition(LaunchConfiguration('enable_static_path')),
             parameters=[{
                 'map_file': PathJoinSubstitution([
                         FindPackageShare('taxi_navigation'),
