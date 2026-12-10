@@ -46,7 +46,7 @@ def generate_launch_description():
                 ])
             ),
             launch_arguments={
-                'serial_port': '/dev/ttyUSB0',
+                'serial_port': '/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_1f7b6139abdc10429fc108fe248d1f1d-if00-port0',
                 'serial_baudrate': '115200',
                 'frame_id': 'laser'
             }.items()

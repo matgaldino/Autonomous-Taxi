@@ -1,5 +1,5 @@
 from launch import LaunchDescription
-from launch_ros.actions import Node
+from launch_ros.actions import Node, LifecycleNode
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.substitutions import FindPackageShare
 
@@ -30,11 +30,13 @@ def generate_launch_description():
             ]
         ),
 
-        Node(
+        LifecycleNode(
             package='robot_localization',
             executable='ekf_node',
             name='ekf_filter_node',
+            namespace='',
             parameters=[config],
+            autostart=True,
             output='screen'
         )
     ])
