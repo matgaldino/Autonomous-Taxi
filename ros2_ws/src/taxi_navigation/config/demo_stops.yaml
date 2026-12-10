@@ -1,0 +1,12 @@
+# TEST ONLY: these are NOT geographic locations or the real stops of the car.
+# Map each application stop id to an existing node in road_network.yaml.
+stops:
+  nw-corner: embarque_a
+  central-crossing: cruzamento_1
+  quai-saint-bernard: cruzamento_2
+  rue-cuvier: destino_c
+  cell-dynamics: embarque_b
+  espace-langues: destino_d
+  atrium-cafe: embarque_a
+  west-path: cruzamento_1
+  faculte: destino_d

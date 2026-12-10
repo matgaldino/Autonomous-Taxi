@@ -1,4 +1,5 @@
 from setuptools import find_packages, setup
+from glob import glob
 
 package_name = 'taxi_navigation'
 
@@ -10,8 +11,7 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        ('share/' + package_name + '/config', ['config/road_network.yaml', 'config/road_network_test.yaml']),
-        
+        ('share/' + package_name + '/config', glob('config/*.yaml')),
     ],
     package_data={'': ['py.typed']},
     install_requires=['setuptools'],
@@ -27,6 +27,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'ride_manager = taxi_navigation.ride_manager:main',
             'path_publisher = taxi_navigation.path_publisher:main',
             'path_follower = taxi_navigation.path_follower:main',
             'control_mux = taxi_navigation.control_mux:main',
