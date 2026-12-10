@@ -100,5 +100,41 @@ def generate_launch_description():
                 '--frame-id', 'base_link',
                 '--child-frame-id', 'gps_link'
             ],
+        ),
+
+        Node(
+            package='taxi_navigation',
+            executable='control_mux',
+            name='control_mux',
+            output='screen'
+        ),
+
+        # A* route planner
+        Node(
+            package='taxi_navigation',
+            executable='path_publisher',
+            parameters=[{
+                'map_file': PathJoinSubstitution([
+                        FindPackageShare('taxi_navigation'),
+                        'config',
+                        'road_network_test.yaml'
+                    ]),
+                    'start': 'inicio',
+                    'goal': 'fim'
+            }],
+            output='screen'
+        ),
+
+        # Pure Pursuit
+        Node(
+            package='taxi_navigation',
+            executable='path_follower',
+            parameters=[{
+                'goal_tolerance': 0.35,
+            }],
+            remappings=[
+                ('/navigation/test_odom', '/odometry/filtered')
+            ],
+            output='screen'
         )
     ])

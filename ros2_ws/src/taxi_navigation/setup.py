@@ -10,6 +10,8 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/config', ['config/road_network.yaml', 'config/road_network_test.yaml']),
+        
     ],
     package_data={'': ['py.typed']},
     install_requires=['setuptools'],

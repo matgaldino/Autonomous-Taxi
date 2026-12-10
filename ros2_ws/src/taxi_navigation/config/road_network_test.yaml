@@ -1,0 +1,6 @@
+nodes:
+  inicio: [0.0, 0.0]
+  fim: [1.0, 0.0]
+
+edges:
+  - [inicio, fim]

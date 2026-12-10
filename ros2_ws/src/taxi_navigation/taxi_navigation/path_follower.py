@@ -24,6 +24,7 @@ class PathFollower(Node):
         self.goal_tolerance = self.get_parameter('goal_tolerance').value
 
         self.points = []
+        self.goal_reached = False
         self.pose = None
         self.last_odom = None
 
@@ -46,10 +47,14 @@ class PathFollower(Node):
         if msg.header.frame_id != 'odom':
             return
 
-        self.points = [
+        new_points = [
             (pose.pose.position.x, pose.pose.position.y)
             for pose in msg.poses
         ]
+
+        if new_points != self.points:
+            self.points = new_points
+            self.goal_reached = False
 
     def odom_callback(self, msg):
         if msg.header.frame_id != 'odom':
@@ -136,7 +141,31 @@ class PathFollower(Node):
         x, y, yaw = self.pose
         goal_x, goal_y = self.points[-1]
 
-        if math.hypot(goal_x - x, goal_y - y) < self.goal_tolerance:
+        if self.goal_reached:
+            self.publisher.publish(cmd)
+            return
+
+        # Check if vehicle passed the goal
+        passed_goal = False
+
+        if len(self.points) >= 2:
+            prev_x, prev_y = self.points[-2]
+
+            dx = goal_x - prev_x
+            dy = goal_y - prev_y
+
+            passed_goal = (
+                dx * dx + dy * dy > 1e-9
+                and (x - goal_x) * dx + (y - goal_y) * dy >= 0
+            )
+
+        distance = math.hypot(goal_x - x, goal_y - y)
+
+        if distance < self.goal_tolerance or passed_goal:
+            self.goal_reached = True
+
+            self.get_logger().info('Destination reached — stopping')
+
             self.publisher.publish(cmd)
             return
 
@@ -155,7 +184,7 @@ class PathFollower(Node):
 
         # Our STM32 bridge expects normalized steering commands
         steering = steering_angle / self.max_steering
-        steering = max(-1.0, min(1.0, steering))
+        steering = max(-0.4, min(0.4, steering))
 
         cmd.linear.x = self.throttle
         cmd.angular.z = steering
