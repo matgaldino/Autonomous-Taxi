@@ -75,7 +75,7 @@ def generate_launch_description():
                 '--z', '0.0727',
                 '--roll', '0.0',
                 '--pitch', '0.0',
-                '--yaw', '-2.50',
+                '--yaw', '2.42',
                 '--frame-id', 'base_link',
                 '--child-frame-id', 'laser'
             ]
