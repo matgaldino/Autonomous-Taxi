@@ -22,7 +22,8 @@ class SerialBridge(Node):
         port = self.get_parameter('port').value
         baudrate = self.get_parameter('baudrate').value
 
-        self.ser = serial.Serial(port, baudrate, timeout=0, write_timeout=0.02)
+        self.ser = serial.Serial(port, baudrate, timeout=0, write_timeout=0.05)
+        self.serial_fault = False
         self.rx_buffer = bytearray()
 
         self.steering = 0
@@ -68,6 +69,8 @@ class SerialBridge(Node):
         )
 
     def cmd_vel_callback(self, msg):
+        if self.serial_fault:
+            return
         # temporary normalized mapping:
         # angular.z [-1, 1] -> steering [-1000, 1000]
         # linear.x  [-1, 1] -> throttle [-1000, 1000]
@@ -81,6 +84,8 @@ class SerialBridge(Node):
         self.last_cmd_time = self.get_clock().now()
 
     def send_command(self):
+        if self.serial_fault:
+            return
         timeout = self.get_parameter('command_timeout').value
 
         elapsed = (
@@ -96,16 +101,31 @@ class SerialBridge(Node):
 
         command = f'C,{steering},{throttle}\n'
 
-        self.ser.write(command.encode('ascii'))
+        try:
+            self.ser.write(command.encode('ascii'))
+        except (serial.SerialException, OSError) as error:
+            self.serial_fault = True
+            self.steering = 0
+            self.throttle = 0
+            self.get_logger().error(
+                f'Serial failure — commands disabled: {error}'
+            )
 
     def destroy_node(self):
         if self.ser.is_open:
-            self.ser.write(b'C,0,0\n')
-            self.ser.close()
+            try:
+                if not self.serial_fault:
+                    self.ser.write(b'C,0,0\n')
+            except (serial.SerialException, OSError):
+                pass
+            finally:
+                self.ser.close()
 
         super().destroy_node()
 
     def read_telemetry(self):
+        if self.serial_fault:
+            return
         available = self.ser.in_waiting
 
         if available == 0:

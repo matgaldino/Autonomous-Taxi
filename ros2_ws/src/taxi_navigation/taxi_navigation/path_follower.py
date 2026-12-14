@@ -14,7 +14,7 @@ class PathFollower(Node):
         self.declare_parameter('lookahead', 0.5)
         self.declare_parameter('wheelbase', 0.257)
         self.declare_parameter('max_steering_angle', 0.45)
-        self.declare_parameter('throttle', 0.15)
+        self.declare_parameter('throttle', 0.30)
         self.declare_parameter('goal_tolerance', 0.15)
 
         self.lookahead = self.get_parameter('lookahead').value
@@ -175,6 +175,13 @@ class PathFollower(Node):
         dy = ty - y
 
         # Target position in the vehicle coordinate frame
+        local_x = math.cos(yaw) * dx + math.sin(yaw) * dy
+
+        if local_x <= 0.0:
+            self.goal_reached = True
+            self.get_logger().warning('Target behind vehicle — stopping')
+            self.publisher.publish(cmd)
+            return
         local_y = -math.sin(yaw) * dx + math.cos(yaw) * dy
 
         distance_sq = max(dx**2 + dy**2, 1e-6)
@@ -184,9 +191,19 @@ class PathFollower(Node):
 
         # Our STM32 bridge expects normalized steering commands
         steering = steering_angle / self.max_steering
-        steering = max(-0.4, min(0.4, steering))
+        steering = max(-0.7, min(0.7, steering))
 
-        cmd.linear.x = self.throttle
+        # Reduce throttle during turns
+        throttle = max(
+            0.15,
+            self.throttle * (1.0 - abs(steering))
+        )
+
+        # Slow down near the destination
+        if distance < 1.5:
+            throttle = min(throttle, 0.15)
+
+        cmd.linear.x = throttle
         cmd.angular.z = steering
 
         self.publisher.publish(cmd)

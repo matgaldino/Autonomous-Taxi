@@ -139,6 +139,7 @@ def generate_launch_description():
             executable='path_follower',
             parameters=[{
                 'goal_tolerance': 0.35,
+                'lookahead': 1.0,
             }],
             remappings=[
                 ('/navigation/test_odom', '/odometry/filtered')
