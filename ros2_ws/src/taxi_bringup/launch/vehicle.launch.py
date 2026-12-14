@@ -145,5 +145,11 @@ def generate_launch_description():
                 ('/navigation/test_odom', '/odometry/filtered')
             ],
             output='screen'
+        ),
+
+        Node(
+            package='taxi_navigation',
+            executable='filtered_path',
+            output='screen'
         )
     ])
