@@ -141,6 +141,11 @@ class WheelOdometry(Node):
         odom.twist.covariance[7] = 0.0001   # vy
         odom.twist.covariance[35] = 0.0025  # yaw rate
 
+        # Stationary vehicle constraint
+        if dl == 0.0 and dr == 0.0:
+            odom.twist.covariance[0] = 0.00001
+            odom.twist.covariance[35] = 0.00001
+
         self.publisher.publish(odom)
 
         transform = TransformStamped()
@@ -156,11 +161,6 @@ class WheelOdometry(Node):
 
         if self.publish_tf:
             self.tf_broadcaster.sendTransform(transform)
-
-        # Stationary vehicle constraint
-        if dl == 0.0 and dr == 0.0:
-            odom.twist.covariance[0] = 0.00001
-            odom.twist.covariance[35] = 0.00001
 
         # Update trajectory
         pose = PoseStamped()
